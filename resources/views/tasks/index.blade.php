@@ -7,19 +7,6 @@
 @section('content')
     <div class="space-y-3 pt-1 pb-6">
 
-        @if ($isFirstTaskBonus ?? false)
-            <div class="p-4 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-2xl shadow-md space-y-1">
-                <div class="flex items-center space-x-2">
-                    <i class="fa-solid fa-gift text-amber-300 text-sm"></i>
-                    <h4 class="text-xs font-black uppercase tracking-wide">New User Welcome Bonus Active</h4>
-                </div>
-                <p class="text-[11px] text-white/90 leading-relaxed">
-                    Complete and claim your first task to receive <strong>Rs. 50 Joining Bonus + Rs. 5 Task Earning (Rs.
-                        55 total)</strong> directly in your Main Wallet!
-                </p>
-            </div>
-        @endif
-
         @if (session('success'))
             <div
                 class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-xs font-semibold shadow-sm">
@@ -30,40 +17,6 @@
         @if (session('error'))
             <div class="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl text-xs font-semibold shadow-sm">
                 {{ session('error') }}
-            </div>
-        @endif
-
-        <!-- Task Lock / Countdown Status Banner -->
-        @if (!$eligibility['unlocked'])
-            <div class="bg-gradient-to-r from-rose-500 to-pink-600 rounded-2xl p-4 text-white shadow-lg space-y-2">
-                <div class="flex items-center space-x-2">
-                    <i class="fa-solid fa-lock text-base"></i>
-                    <h3 class="font-extrabold text-sm">Tasks Locked — Referral Required</h3>
-                </div>
-                <p class="text-[11px] text-white/95 leading-relaxed">{{ $eligibility['reason'] }}</p>
-                @if (!$activeSub)
-                    <a href="{{ route('packages.index') }}"
-                        class="inline-block mt-1 px-3.5 py-1.5 bg-white text-rose-600 rounded-xl text-xs font-bold shadow-sm">
-                        Choose Plan →
-                    </a>
-                @else
-                    <a href="{{ route('team') }}"
-                        class="inline-flex items-center space-x-1.5 mt-1 px-3.5 py-1.5 bg-white text-rose-600 rounded-xl text-xs font-extrabold shadow-sm">
-                        <i class="fa-solid fa-users text-[11px]"></i>
-                        <span>Invite 1 Direct Member →</span>
-                    </a>
-                @endif
-            </div>
-        @else
-            <div
-                class="bg-indigo-50/90 border border-indigo-100 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2">
-                <div class="flex items-center space-x-2">
-                    <i class="fa-solid fa-unlock text-indigo-600 text-xs"></i>
-                    <span class="text-[11px] font-bold text-indigo-900">{{ $eligibility['reason'] }}</span>
-                </div>
-                <span class="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black whitespace-nowrap">
-                    {{ $eligibility['days_left'] }}d Left
-                </span>
             </div>
         @endif
 
