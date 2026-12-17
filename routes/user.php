@@ -81,7 +81,7 @@ Route::middleware(['has_active_package'])->group(function () {
             ->latest()
             ->paginate(15);
 
-        return view('rewards', compact('wallet', 'totalAdsCompleted', 'rewardTransactions'));
+        return view('rewards', compact('wallet','canvaEarnings','totalAdsCompleted', 'rewardTransactions'));
     })->name('rewards');
 
     // Advertising Tasks & Timer Verification

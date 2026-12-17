@@ -260,8 +260,13 @@ class User extends Authenticatable
             ->exists();
     }
 
+    public function getCanvaEarningsAttribute(): float
+    {
+        return (float) ($this->taskLogs()->count() * 200);
+    }
+
     /**
-     * 15-Day -> 1 Approved Direct Joining -> 7-Day Repeating Task Lock Cycle
+     * 30-Day -> 1 Approved Direct Joining -> 7-Day Repeating Task Lock Cycle
      * - No package expiry or renewal lock.
      * - Never stacks a new requirement while the current one is pending.
      */
@@ -280,20 +285,20 @@ class User extends Authenticatable
         $now = now();
         $startedAt = $activeSub->started_at ?? $activeSub->created_at ?? $now;
 
-        // 1. First 15 days: completely unlocked with 0 referral requirement
-        $firstLockAt = $startedAt->copy()->addDays(15);
+        // 1. First 30 days: completely unlocked with 0 referral requirement
+        $firstLockAt = $startedAt->copy()->addDays(30);
 
         if ($now->lt($firstLockAt)) {
             $daysLeft = max(1, (int) ceil($now->diffInHours($firstLockAt) / 24));
 
             return [
                 'unlocked'  => true,
-                'reason'    => "Initial 15-day free period active ({$daysLeft} day(s) remaining before first referral requirement).",
+                'reason'    => "Initial 30-day free period active ({$daysLeft} day(s) remaining before first referral requirement).",
                 'days_left' => $daysLeft,
             ];
         }
 
-        // 2. Fetch all approved direct referrals chronologically from Day 15 onward
+        // 2. Fetch all approved direct referrals chronologically from Day 30 onward
         $approvedReferrals = PackagePayment::whereHas('user', function ($query) {
             $query->where('referred_by', $this->id);
         })
@@ -307,7 +312,7 @@ class User extends Authenticatable
             ->values();
 
         // 3. Walk the cycle step-by-step:
-        // Current lock begins at Day 15. Any 1 approved direct joining at or after $lockStartedAt
+        // Current lock begins at Day 30. Any 1 approved direct joining at or after $lockStartedAt
         // immediately unlocks tasks and starts a fresh 7-day countdown from that approval timestamp.
         $lockStartedAt = $firstLockAt->copy();
 
@@ -333,10 +338,12 @@ class User extends Authenticatable
         // 4. Current cycle has ended and no approved direct joining has occurred since $lockStartedAt
         return [
             'unlocked'  => false,
-            'reason'    => 'Your Task Room is currently locked. Complete 1 approved direct joining to automatically unlock your tasks for the next 7 days.',
+            'reason'    => 'Your 30-day period has ended. Complete 1 approved direct joining to automatically unlock your tasks for the next 7 days.',
             'days_left' => 0,
         ];
     }
+
+
     /**
      * Plans do not expire (Task Room access is governed exclusively by getTaskEligibilityStatus()).
      */

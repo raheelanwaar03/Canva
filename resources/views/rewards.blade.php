@@ -51,6 +51,21 @@
                     {{ $totalAdsCompleted }} Ads Verified
                 </span>
             </div>
+            <div
+                class="p-4 bg-gradient-to-r from-cyan-500 to-indigo-600 text-white rounded-2xl shadow-md flex items-center justify-between">
+                <div>
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-white/80 block">Canva Earnings</span>
+                    <div class="text-xl font-black mt-0.5">
+                        Rs {{ number_format(auth()->user()->canva_earnings, 2) }}
+                    </div>
+                    <span class="text-[10px] text-white/80">
+                        {{ auth()->user()->taskLogs()->count() }} Task(s) × Rs 200
+                    </span>
+                </div>
+                <div class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                </div>
+            </div>
 
             <!-- Referral Rewards Card -->
             <div class="glass-action-card rounded-2xl p-4 space-y-1 bg-white">
