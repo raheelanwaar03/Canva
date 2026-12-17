@@ -76,12 +76,13 @@ Route::middleware(['has_active_package'])->group(function () {
         $user = auth()->user();
         $wallet = $user->wallet;
         $totalAdsCompleted = TaskLog::where('user_id', $user->id)->count();
+        $canvaEarnings = $totalAdsCompleted * 200;
         $rewardTransactions = Transaction::where('user_id', $user->id)
             ->whereIn('type', ['task_reward', 'referral_bonus'])
             ->latest()
             ->paginate(15);
 
-        return view('rewards', compact('wallet','canvaEarnings','totalAdsCompleted', 'rewardTransactions'));
+        return view('rewards', compact('wallet', 'totalAdsCompleted', 'canvaEarnings', 'rewardTransactions'));
     })->name('rewards');
 
     // Advertising Tasks & Timer Verification
