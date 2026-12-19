@@ -4,27 +4,49 @@ namespace App\Http\Controllers;
 
 use App\Models\Package;
 use App\Models\PackagePayment;
+use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class PackageController extends Controller
 {
+    /**
+     * Get the user's current pending package/upgrade payment request, if any.
+     */
+    private function getPendingPayment(int $userId): ?PackagePayment
+    {
+        return PackagePayment::where('user_id', $userId)
+            ->whereIn('status', ['pending', 0, '0'])
+            ->with('package')
+            ->latest()
+            ->first();
+    }
+
     // List all 4 packages
     public function index()
     {
         $packages = Package::all();
         $activePackage = auth()->user()?->activePackage;
+        $pendingPayment = $this->getPendingPayment(auth()->id());
 
-        return view('packages.index', compact('packages', 'activePackage'));
+        return view('packages.index', compact('packages', 'activePackage', 'pendingPayment'));
     }
 
     public function checkout(Package $package)
     {
-        $activeSub = auth()->user()?->activePackage;
+        $user = auth()->user();
+
+        if ($this->getPendingPayment($user->id)) {
+            return redirect()->route('packages.index')
+                ->with('error', 'Your package upgrade request is already under review. Please wait until Admin approves or rejects it before submitting a new request.');
+        }
+
+        $activeSub = $user?->activePackage;
 
         $isUpgrade = false;
         $amountToPay = $package->price;
 
-        if ($activeSub) {
+        if ($activeSub && $activeSub->package) {
             if ($package->id === $activeSub->package_id) {
                 return redirect()->route('packages.index')->with('error', 'You already have this plan active.');
             }
@@ -45,7 +67,7 @@ class PackageController extends Controller
     {
         $pendingPayment = auth()->user()->packagePayments()
             ->with('package')
-            ->where('status', 'pending')
+            ->whereIn('status', ['pending', 0, '0'])
             ->latest()
             ->first();
 
@@ -69,11 +91,11 @@ class PackageController extends Controller
             'trx_id' => 'required|string|max:100',
             'sender_number' => 'required|string|max:50',
             'screenshot' => [
-                'required',          // Must be present
-                'file',              // Must be an uploaded file
-                'image',             // Must be a valid image
+                'required',                // Must be present
+                'file',                    // Must be an uploaded file
+                'image',                   // Must be a valid image
                 'mimes:jpeg,jpg,png,webp', // Explicit formats
-                'max:5120',          // Max 5MB
+                'max:5120',                // Max 5MB
             ],
         ], [
             'screenshot.required' => 'Payment screenshot is strictly required. Please attach your payment receipt before submitting.',
@@ -81,45 +103,63 @@ class PackageController extends Controller
             'screenshot.max'      => 'The screenshot size must not exceed 5MB.',
         ]);
 
-        $hasPending = \App\Models\PackagePayment::where('user_id', auth()->id())
-            ->where('status', 'pending')
-            ->exists();
+        $user = auth()->user();
 
-        if ($hasPending) {
-            return redirect()->route('packages.pending')
-                ->with('error', 'You already have a pending payment under verification. Please wait for admin approval.');
-        }
+        return DB::transaction(function () use ($request, $package, $user) {
+            // Lock user row to prevent simultaneous duplicate submissions
+            User::where('id', $user->id)->lockForUpdate()->first();
 
-        $activeSub = auth()->user()?->activePackage;
-        $isUpgrade = false;
-        $amountToPay = $package->price;
+            $existingPending = PackagePayment::where('user_id', $user->id)
+                ->whereIn('status', ['pending', 0, '0'])
+                ->lockForUpdate()
+                ->first();
 
-        if ($activeSub) {
-            if ($package->price > $activeSub->package->price) {
-                $isUpgrade = true;
-                $amountToPay = $package->price - $activeSub->package->price;
+            if ($existingPending) {
+                return redirect()->route('packages.index')
+                    ->with('error', 'You already have a pending package request under review. Please wait until Admin approves or rejects it before submitting another one.');
             }
-        }
 
-        $screenshotPath = null;
-        if ($request->hasFile('screenshot')) {
+            $activeSub = $user->activePackage;
+            $isUpgrade = false;
+            $amountToPay = $package->price;
+
+            if ($activeSub && $activeSub->package) {
+                if ($package->id === $activeSub->package_id) {
+                    return redirect()->route('packages.index')->with('error', 'You already have this plan active.');
+                }
+
+                if ($package->price < $activeSub->package->price) {
+                    return redirect()->route('packages.index')->with('error', 'Downgrades are not permitted.');
+                }
+
+                if ($package->price > $activeSub->package->price) {
+                    $isUpgrade = true;
+                    $amountToPay = $package->price - $activeSub->package->price;
+                }
+            }
+
             $screenshotPath = $request->file('screenshot')->store('payments', 'public');
-        }
 
-        PackagePayment::create([
-            'user_id' => auth()->id(),
-            'package_id' => $package->id,
-            'amount' => $amountToPay,
-            'payment_method' => $request->payment_method,
-            'sender_number' => $request->sender_number,
-            'trx_id' => $request->trx_id,
-            'screenshot' => $screenshotPath,
-            'type' => $isUpgrade ? 'upgrade' : 'new',
-            'status' => 'pending',
-        ]);
+            PackagePayment::create([
+                'user_id'        => $user->id,
+                'package_id'     => $package->id,
+                'amount'         => $amountToPay,
+                'payment_method' => $request->input('payment_method', 'EasyPaisa'),
+                'sender_number'  => $request->sender_number,
+                'trx_id'         => $request->trx_id,
+                'screenshot'     => $screenshotPath,
+                'type'           => $isUpgrade ? 'upgrade' : 'new',
+                'status'         => 'pending',
+            ]);
 
-        // Redirect directly to the Pending Approval screen!
-        return redirect()->route('packages.pending');
+            if ($isUpgrade) {
+                return redirect()->route('packages.index')
+                    ->with('success', 'Upgrade request submitted successfully! It is now under Admin review.');
+            }
+
+            // New user activation goes directly to Pending Approval screen
+            return redirect()->route('packages.pending');
+        });
     }
 
     // Display Rejection Screen
@@ -158,11 +198,11 @@ class PackageController extends Controller
         }
 
         $request->validate([
-            'package_id' => ['required', 'exists:packages,id'],
+            'package_id'     => ['required', 'exists:packages,id'],
             'payment_method' => ['required', 'in:Easypaisa,JazzCash'],
-            'sender_number' => ['required', 'string', 'max:50'],
-            'trx_id' => ['required', 'string', 'max:100'],
-            'screenshot' => ['nullable', 'image', 'max:4096'],
+            'sender_number'  => ['required', 'string', 'max:50'],
+            'trx_id'         => ['required', 'string', 'max:100'],
+            'screenshot'     => ['nullable', 'image', 'max:4096'],
         ]);
 
         $selectedPackage = Package::findOrFail($request->package_id);
@@ -174,16 +214,16 @@ class PackageController extends Controller
 
         // Update existing record back to pending status
         $payment->update([
-            'package_id' => $selectedPackage->id,
-            'amount' => $selectedPackage->price,
+            'package_id'     => $selectedPackage->id,
+            'amount'         => $selectedPackage->price,
             'payment_method' => $request->payment_method,
-            'sender_number' => $request->sender_number,
-            'trx_id' => $request->trx_id,
-            'screenshot' => $screenshotPath,
-            'status' => 'pending',
-            'admin_note' => null, // Reset previous rejection reason
-            'reviewed_by' => null,
-            'reviewed_at' => null,
+            'sender_number'  => $request->sender_number,
+            'trx_id'         => $request->trx_id,
+            'screenshot'     => $screenshotPath,
+            'status'         => 'pending',
+            'admin_note'     => null, // Reset previous rejection reason
+            'reviewed_by'    => null,
+            'reviewed_at'    => null,
         ]);
 
         return redirect()->route('packages.pending');
@@ -192,7 +232,24 @@ class PackageController extends Controller
     public function upgradeCheckout(Package $package)
     {
         $user = auth()->user();
-        $currentPackage = $user->activePackage ?? $user->package;
+
+        if ($this->getPendingPayment($user->id)) {
+            return redirect()->route('packages.index')
+                ->with('error', 'Your package upgrade request is already under review. Please wait until Admin approves or rejects it before submitting a new request.');
+        }
+
+        $activeSub = $user->activePackage;
+        $currentPackage = $activeSub?->package;
+
+        if ($currentPackage) {
+            if ($package->id === $currentPackage->id) {
+                return redirect()->route('packages.index')->with('error', 'You already have this plan active.');
+            }
+
+            if ($package->price < $currentPackage->price) {
+                return redirect()->route('packages.index')->with('error', 'Downgrades are not permitted.');
+            }
+        }
 
         // Calculate price difference
         $amountToPay = $package->price;
@@ -201,45 +258,68 @@ class PackageController extends Controller
         }
 
         return view('packages.checkout', [
-            'package' => $package,
+            'package'        => $package,
             'currentPackage' => $currentPackage,
-            'amountToPay' => $amountToPay,
-            'isUpgrade' => true,
+            'amountToPay'    => $amountToPay,
+            'isUpgrade'      => true,
         ]);
     }
 
     public function submitUpgrade(Request $request, Package $package)
     {
         $request->validate([
-            'trx_id' => 'required|string|max:100',
+            'trx_id'        => 'required|string|max:100',
             'sender_number' => 'required|string|max:50',
-            'screenshot' => 'required|image|mimes:jpeg,jpg,png,webp|max:5120',
+            'screenshot'    => 'required|image|mimes:jpeg,jpg,png,webp|max:5120',
         ], [
             'screenshot.required' => 'Payment screenshot is mandatory before submitting.',
         ]);
 
         $user = auth()->user();
-        $currentPackage = $user->activePackage ?? $user->package;
 
-        $amountToPay = $package->price;
-        if ($currentPackage && $currentPackage->price < $package->price) {
-            $amountToPay = $package->price - $currentPackage->price;
-        }
+        return DB::transaction(function () use ($request, $package, $user) {
+            // Lock user row to prevent simultaneous duplicate submissions
+            User::where('id', $user->id)->lockForUpdate()->first();
 
-        $screenshotPath = $request->file('screenshot')->store('payment_proofs', 'public');
+            $existingPending = PackagePayment::where('user_id', $user->id)
+                ->whereIn('status', ['pending', 0, '0'])
+                ->lockForUpdate()
+                ->first();
 
-        PackagePayment::create([
-            'user_id' => $user->id,
-            'package_id' => $package->id,
-            'amount' => $amountToPay,
-            'payment_method' => 'EasyPaisa',
-            'trx_id' => $request->trx_id,
-            'sender_number' => $request->sender_number,
-            'screenshot' => $screenshotPath,
-            'status' => 'pending',
-            'is_upgrade' => true,
-        ]);
+            if ($existingPending) {
+                return redirect()->route('packages.index')
+                    ->with('error', 'Your package upgrade request is already under review. Please wait until Admin approves or rejects it before submitting a new request.');
+            }
 
-        return redirect()->route('dashboard')->with('status', 'Upgrade request submitted successfully! Awaiting admin review.');
+            $activeSub = $user->activePackage;
+            $currentPackage = $activeSub?->package;
+
+            if ($currentPackage && $package->price <= $currentPackage->price) {
+                return redirect()->route('packages.index')
+                    ->with('error', 'Please select a higher package to upgrade.');
+            }
+
+            $amountToPay = $package->price;
+            if ($currentPackage && $currentPackage->price < $package->price) {
+                $amountToPay = $package->price - $currentPackage->price;
+            }
+
+            $screenshotPath = $request->file('screenshot')->store('payments', 'public');
+
+            PackagePayment::create([
+                'user_id'        => $user->id,
+                'package_id'     => $package->id,
+                'amount'         => $amountToPay,
+                'payment_method' => $request->input('payment_method', 'EasyPaisa'),
+                'trx_id'         => $request->trx_id,
+                'sender_number'  => $request->sender_number,
+                'screenshot'     => $screenshotPath,
+                'type'           => 'upgrade',
+                'status'         => 'pending',
+            ]);
+
+            return redirect()->route('packages.index')
+                ->with('success', 'Upgrade request submitted successfully! Awaiting admin review.');
+        });
     }
 }

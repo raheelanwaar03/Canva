@@ -235,6 +235,29 @@
                     alert('Please attach your payment screenshot before submitting.');
                 }
             });
+
+            document.getElementById('paymentForm').addEventListener('submit', function(e) {
+                const input = document.getElementById('screenshotInput');
+                const btn = document.getElementById('submitBtn');
+
+                if (!input.files || input.files.length === 0) {
+                    e.preventDefault();
+                    alert('Please attach your payment screenshot before submitting.');
+                    return false;
+                }
+
+                if (btn && btn.dataset.submitted === 'true') {
+                    e.preventDefault();
+                    return false;
+                }
+
+                if (btn) {
+                    btn.dataset.submitted = 'true';
+                    btn.disabled = true;
+                    btn.classList.add('opacity-60', 'cursor-not-allowed');
+                    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Submitting Request...';
+                }
+            });
         </script>
     @endpush
 @endsection
