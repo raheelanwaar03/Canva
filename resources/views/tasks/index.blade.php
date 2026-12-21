@@ -37,7 +37,7 @@
         <div id="taskAlert" class="hidden p-3 rounded-2xl text-xs font-semibold shadow-sm"></div>
 
         <!-- Task Lock / Countdown Status Banner -->
-        @if (!$eligibility['unlocked'])
+        {{-- @if (!$eligibility['unlocked'])
             <div class="bg-gradient-to-r from-rose-500 to-pink-600 rounded-2xl p-4 text-white shadow-lg space-y-2">
                 <div class="flex items-center space-x-2">
                     <i class="fa-solid fa-lock text-base"></i>
@@ -68,7 +68,7 @@
                     {{ $eligibility['days_left'] }}d Left
                 </span>
             </div>
-        @endif
+        @endif --}}
 
         <!-- TASKS LIST -->
         <div class="space-y-3">
