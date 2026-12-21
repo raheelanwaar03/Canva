@@ -302,7 +302,7 @@ class User extends Authenticatable
         $approvedReferrals = PackagePayment::whereHas('user', function ($query) {
             $query->where('referred_by', $this->id);
         })
-            ->whereIn('status', ['approved', 'active', 1, '1'])
+            ->where('status', 'approved')
             ->orderByRaw('COALESCE(reviewed_at, updated_at) ASC')
             ->get()
             ->map(function ($payment) {
