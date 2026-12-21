@@ -37,7 +37,8 @@ class TaskController extends Controller
         } else {
             $level = $user->referral_level ?? 0;
             $packageReward = optional(optional($user->activePackage)->package)->reward_per_task ?? 7.00;
-            $rewardPerTask = (float) Setting::get("ad_reward_level_{$level}", $packageReward);
+            $dailyTarget = (float) Setting::get("ad_reward_level_{$level}", $packageReward);
+            $rewardPerTask = round($dailyTarget / max(1, (int) $dailyLimit), 2);
             $joiningBonusAmount = 0.00;
         }
 
@@ -64,7 +65,7 @@ class TaskController extends Controller
     }
 
     /**
-     * Play button click پر فوراً ٹاسک مکمل کر کے ارننگ ایڈ کرتا ہے (بغیر 15s ٹائمر یا Claim بٹن کے)۔
+     * Play button click completes task immediately and credits balance (no 15s timer or Claim button).
      */
     public function start(Request $request, Task $task)
     {
@@ -89,7 +90,7 @@ class TaskController extends Controller
     }
 
     /**
-     * Fallback route (اگر کہیں پرانی complete route کال ہو)
+     * Fallback route (if legacy complete route is called).
      */
     public function complete(Request $request, Task $task)
     {
@@ -106,7 +107,7 @@ class TaskController extends Controller
     }
 
     /**
-     * Atomic task completion + wallet credit (row lock کے ساتھ تاکہ ڈپلیکیٹ ارننگ نہ ہو)
+     * Atomic task completion + wallet credit with row lock to prevent duplicate earnings.
      */
     private function processTaskCompletion(User $user, Task $task, string $today): array
     {
@@ -134,7 +135,7 @@ class TaskController extends Controller
                 ]);
             }
 
-            $dailyLimit = $lockedUser->effective_daily_task_limit;
+            $dailyLimit = max(1, (int) $lockedUser->effective_daily_task_limit);
 
             $completedTodayCount = TaskLog::where('user_id', $lockedUser->id)
                 ->where('completed_date', $today)
@@ -207,7 +208,17 @@ class TaskController extends Controller
 
             $level = $lockedUser->referral_level ?? 0;
             $packageReward = optional(optional($lockedUser->activePackage)->package)->reward_per_task ?? 7.00;
-            $rewardAmount = (float) Setting::get("ad_reward_level_{$level}", $packageReward);
+            $dailyTarget = (float) Setting::get("ad_reward_level_{$level}", $packageReward);
+
+            // Split the whole-day earning across today's task limit; last task gets the exact remainder
+            if (($completedTodayCount + 1) >= $dailyLimit) {
+                $earnedToday = (float) TaskLog::where('user_id', $lockedUser->id)
+                    ->where('completed_date', $today)
+                    ->sum('reward_earned');
+                $rewardAmount = max(0, round($dailyTarget - $earnedToday, 2));
+            } else {
+                $rewardAmount = round($dailyTarget / $dailyLimit, 2);
+            }
 
             $wallet->main_balance += $rewardAmount;
             $wallet->withdrawable_balance += $rewardAmount;
@@ -226,7 +237,7 @@ class TaskController extends Controller
                 'user_id'     => $lockedUser->id,
                 'type'        => 'task_reward',
                 'amount'      => $rewardAmount,
-                'description' => "Completed task: {$task->title} (Level {$level} rate)",
+                'description' => "Completed task: {$task->title} (Level {$level} daily rate: Rs. {$dailyTarget})",
             ]);
 
             return [
