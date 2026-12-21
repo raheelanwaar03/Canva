@@ -62,17 +62,6 @@
                 </div>
             </div>
 
-            {{-- commit --}}
-
-            <div onclick="showCanvaEarningAlert()"
-                class="bg-gradient-to-br from-purple-600 to-fuchsia-600 text-white rounded-2xl p-3 shadow-sm text-center flex flex-col justify-center cursor-pointer hover:scale-[1.03] active:scale-95 transition-transform">
-                <div class="text-xs font-black truncate">Rs {{ number_format(auth()->user()->canva_earnings, 2) }}</div>
-                <div class="text-[9px] text-fuchsia-100 font-semibold mt-1 flex items-center justify-center space-x-1">
-                    <span>Cavaearn Earning</span>
-                    <i class="fa-solid fa-circle-info text-[8px] text-fuchsia-200"></i>
-                </div>
-            </div>
-
             <!-- 4. Approved Withdraw -->
             <div
                 class="bg-gradient-to-br from-slate-700 to-slate-800 text-white rounded-2xl p-3 shadow-sm text-center flex flex-col justify-center">
@@ -93,6 +82,15 @@
                 <div class="text-xs font-black truncate">Rs {{ number_format($rejectedWithdrawTotal, 0) }}</div>
                 <div class="text-[9px] text-rose-100 font-semibold mt-1">Rejected Withdraw</div>
             </div>
+
+            <div
+                class="bg-gradient-to-br from-green-600 to-fuchsia-600 text-white rounded-2xl p-3 shadow-sm text-center flex flex-col justify-center cursor-pointer hover:scale-[1.03] active:scale-95 transition-transform">
+                <div class="text-xs font-black truncate">Rs {{ number_format(auth()->user()->canva_earnings, 2) }}</div>
+                <div class="text-[9px] text-fuchsia-100 font-semibold mt-1 flex items-center justify-center space-x-1">
+                    <span>Cavaearn Earning</span>
+                </div>
+            </div>
+
         </div>
 
         <!-- Action Buttons -->
