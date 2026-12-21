@@ -17,7 +17,7 @@ class TaskController extends Controller
     {
         $user = auth()->user();
         $today = Carbon::now('Asia/Karachi')->toDateString();
-        $isPlanExpired = false; // Package expiry and renewal removed
+        $isPlanExpired = false;
 
         $eligibility = $user->getTaskEligibilityStatus();
         $activeSub = $user->activePackage;
@@ -26,18 +26,15 @@ class TaskController extends Controller
             ->where('completed_date', $today)
             ->count();
 
-        // Dynamic referral matrix limit
         $dailyLimit = $user->effective_daily_task_limit;
         $remainingTasks = max(0, $dailyLimit - $completedTodayCount);
 
-        // Check if this user is on their very first task with the Rs. 50 Joining Bonus
         $isFirstTaskBonus = $user->isEligibleForJoiningBonus();
 
         if ($isFirstTaskBonus) {
-            $rewardPerTask = 5.00; // First task earning is Rs. 5
+            $rewardPerTask = 5.00;
             $joiningBonusAmount = 50.00;
         } else {
-            // Normal 2nd+ task rate
             $level = $user->referral_level ?? 0;
             $packageReward = optional(optional($user->activePackage)->package)->reward_per_task ?? 7.00;
             $rewardPerTask = (float) Setting::get("ad_reward_level_{$level}", $packageReward);
@@ -67,97 +64,105 @@ class TaskController extends Controller
     }
 
     /**
-     * Records the exact timestamp when the user opens the external task link in a new tab.
+     * Play button click پر فوراً ٹاسک مکمل کر کے ارننگ ایڈ کرتا ہے (بغیر 15s ٹائمر یا Claim بٹن کے)۔
      */
     public function start(Request $request, Task $task)
     {
         $user = auth()->user();
         $today = Carbon::now('Asia/Karachi')->toDateString();
 
-        if (!$user->hasPurchasedPlan()) {
-            return response()->json(['status' => 'error', 'message' => 'No active plan found.'], 403);
+        $result = $this->processTaskCompletion($user, $task, $today);
+
+        if (!$result['ok']) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => $result['message'],
+            ], $result['code']);
         }
-
-        $eligibility = $user->getTaskEligibilityStatus();
-        if (!$eligibility['unlocked']) {
-            return response()->json(['status' => 'error', 'message' => $eligibility['reason']], 403);
-        }
-
-        $completedTodayCount = TaskLog::where('user_id', $user->id)
-            ->where('completed_date', $today)
-            ->count();
-
-        if ($completedTodayCount >= $user->effective_daily_task_limit) {
-            return response()->json(['status' => 'error', 'message' => 'Daily task limit reached.'], 403);
-        }
-
-        session(["task_started_at_{$task->id}" => now()->timestamp]);
 
         return response()->json([
-            'status'       => 'started',
-            'wait_seconds' => 15,
+            'status'          => 'completed',
+            'message'         => $result['message'],
+            'completed_today' => $result['completed_today'],
+            'daily_limit'     => $result['daily_limit'],
         ]);
     }
 
+    /**
+     * Fallback route (اگر کہیں پرانی complete route کال ہو)
+     */
     public function complete(Request $request, Task $task)
     {
         $user = auth()->user();
         $today = Carbon::now('Asia/Karachi')->toDateString();
 
-        // 1. Check plan & referral cycle task lock
+        $result = $this->processTaskCompletion($user, $task, $today);
+
+        if (!$result['ok']) {
+            return redirect()->route('tasks.index')->with('error', $result['message']);
+        }
+
+        return redirect()->route('tasks.index')->with('success', $result['message']);
+    }
+
+    /**
+     * Atomic task completion + wallet credit (row lock کے ساتھ تاکہ ڈپلیکیٹ ارننگ نہ ہو)
+     */
+    private function processTaskCompletion(User $user, Task $task, string $today): array
+    {
         if (!$user->hasPurchasedPlan()) {
-            return redirect()->route('tasks.index')->with('error', 'Please activate a plan first.');
+            return ['ok' => false, 'code' => 403, 'message' => 'Please activate a plan first.'];
         }
 
         $eligibility = $user->getTaskEligibilityStatus();
         if (!$eligibility['unlocked']) {
-            return redirect()->route('tasks.index')->with('error', $eligibility['reason']);
+            return ['ok' => false, 'code' => 403, 'message' => $eligibility['reason']];
         }
 
-        // 2. Verify daily task limit
-        $completedTodayCount = TaskLog::where('user_id', $user->id)
-            ->where('completed_date', $today)
-            ->count();
-
-        if ($completedTodayCount >= $user->effective_daily_task_limit) {
-            return redirect()->route('tasks.index')->with('error', 'You have reached your daily task limit for today.');
-        }
-
-        // 3. Verify user has not already completed this specific task today (PKT)
-        $alreadyCompleted = TaskLog::where('user_id', $user->id)
-            ->where('task_id', $task->id)
-            ->where('completed_date', $today)
-            ->exists();
-
-        if ($alreadyCompleted) {
-            return redirect()->route('tasks.index')->with('error', 'You have already claimed this task today.');
-        }
-
-        // 4. Verify at least 15 seconds elapsed since the user opened the link
-        $startedAt = session("task_started_at_{$task->id}");
-        if (!$startedAt || (now()->timestamp - $startedAt) < 15) {
-            return redirect()->route('tasks.index')->with('error', 'Please open the task link and wait at least 15 seconds before claiming your reward.');
-        }
-
-        // Clear session timer immediately
-        session()->forget("task_started_at_{$task->id}");
-
-        // 5. Atomic database transaction with row lock to prevent duplicate bonus credits
-        $message = DB::transaction(function () use ($user, $task, $today) {
+        return DB::transaction(function () use ($user, $task, $today) {
             $lockedUser = User::where('id', $user->id)->lockForUpdate()->first();
             $wallet = $lockedUser->wallet()->lockForUpdate()->first();
-            $userPackageId = optional($lockedUser->activePackage)->id;
 
+            if (!$wallet) {
+                $wallet = $lockedUser->wallet()->create([
+                    'main_balance'         => 0.00,
+                    'rewards_balance'      => 0.00,
+                    'task_earnings'        => 0.00,
+                    'referral_earnings'    => 0.00,
+                    'staff_earnings'       => 0.00,
+                    'withdrawable_balance' => 0.00,
+                ]);
+            }
+
+            $dailyLimit = $lockedUser->effective_daily_task_limit;
+
+            $completedTodayCount = TaskLog::where('user_id', $lockedUser->id)
+                ->where('completed_date', $today)
+                ->count();
+
+            if ($completedTodayCount >= $dailyLimit) {
+                return ['ok' => false, 'code' => 403, 'message' => 'You have reached your daily task limit for today.'];
+            }
+
+            $alreadyCompleted = TaskLog::where('user_id', $lockedUser->id)
+                ->where('task_id', $task->id)
+                ->where('completed_date', $today)
+                ->exists();
+
+            if ($alreadyCompleted) {
+                return ['ok' => false, 'code' => 409, 'message' => 'This task is already completed today.'];
+            }
+
+            $userPackageId = optional($lockedUser->activePackage)->id;
             $hasAnyPreviousTask = TaskLog::where('user_id', $lockedUser->id)->exists();
             $isFirstTaskWithBonus = (bool) $lockedUser->joining_bonus_eligible
                 && !(bool) $lockedUser->joining_bonus_claimed
                 && !$hasAnyPreviousTask;
 
             if ($isFirstTaskWithBonus) {
-                // First task for new user: Rs. 50 Joining Bonus + Rs. 5 First Task = Rs. 55
                 $joiningBonus = 50.00;
                 $firstTaskReward = 5.00;
-                $totalCredit = $joiningBonus + $firstTaskReward; // Rs. 55.00
+                $totalCredit = $joiningBonus + $firstTaskReward;
 
                 $wallet->main_balance += $totalCredit;
                 $wallet->withdrawable_balance += $totalCredit;
@@ -166,7 +171,6 @@ class TaskController extends Controller
                 $wallet->task_earnings += $firstTaskReward;
                 $wallet->save();
 
-                // Permanently mark joining bonus as claimed so it can never be credited again
                 $lockedUser->joining_bonus_claimed = true;
                 $lockedUser->save();
 
@@ -192,10 +196,15 @@ class TaskController extends Controller
                     'description' => "First task completed: {$task->title}",
                 ]);
 
-                return 'Congratulations! Rs 50 Joining Bonus + Rs 5 First Task Earning (Rs 55 total) added to your Main Wallet.';
+                return [
+                    'ok'              => true,
+                    'code'            => 200,
+                    'message'         => 'Task completed! Earning added to your balance.',
+                    'completed_today' => $completedTodayCount + 1,
+                    'daily_limit'     => $dailyLimit,
+                ];
             }
 
-            // 2nd+ task (or existing users): Normal task rate
             $level = $lockedUser->referral_level ?? 0;
             $packageReward = optional(optional($lockedUser->activePackage)->package)->reward_per_task ?? 7.00;
             $rewardAmount = (float) Setting::get("ad_reward_level_{$level}", $packageReward);
@@ -220,9 +229,13 @@ class TaskController extends Controller
                 'description' => "Completed task: {$task->title} (Level {$level} rate)",
             ]);
 
-            return "Task claimed! Rs {$rewardAmount} added to your balance.";
+            return [
+                'ok'              => true,
+                'code'            => 200,
+                'message'         => 'Task completed! Earning added to your balance.',
+                'completed_today' => $completedTodayCount + 1,
+                'daily_limit'     => $dailyLimit,
+            ];
         });
-
-        return redirect()->route('tasks.index')->with('success', $message);
     }
 }

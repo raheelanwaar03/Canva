@@ -7,6 +7,19 @@
 @section('content')
     <div class="space-y-3 pt-1 pb-6">
 
+        @if ($isFirstTaskBonus ?? false)
+            <div class="p-4 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-2xl shadow-md space-y-1">
+                <div class="flex items-center space-x-2">
+                    <i class="fa-solid fa-gift text-amber-300 text-sm"></i>
+                    <h4 class="text-xs font-black uppercase tracking-wide">New User Welcome Bonus Active</h4>
+                </div>
+                <p class="text-[11px] text-white/90 leading-relaxed">
+                    Complete your first task to receive <strong>Rs. 50 Joining Bonus + Rs. 5 Task Earning (Rs.
+                        55 total)</strong> directly in your Main Wallet!
+                </p>
+            </div>
+        @endif
+
         @if (session('success'))
             <div
                 class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-xs font-semibold shadow-sm">
@@ -17,6 +30,43 @@
         @if (session('error'))
             <div class="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl text-xs font-semibold shadow-sm">
                 {{ session('error') }}
+            </div>
+        @endif
+
+        <!-- Dynamic AJAX Alert -->
+        <div id="taskAlert" class="hidden p-3 rounded-2xl text-xs font-semibold shadow-sm"></div>
+
+        <!-- Task Lock / Countdown Status Banner -->
+        @if (!$eligibility['unlocked'])
+            <div class="bg-gradient-to-r from-rose-500 to-pink-600 rounded-2xl p-4 text-white shadow-lg space-y-2">
+                <div class="flex items-center space-x-2">
+                    <i class="fa-solid fa-lock text-base"></i>
+                    <h3 class="font-extrabold text-sm">Tasks Locked — Referral Required</h3>
+                </div>
+                <p class="text-[11px] text-white/95 leading-relaxed">{{ $eligibility['reason'] }}</p>
+                @if (!$activeSub)
+                    <a href="{{ route('packages.index') }}"
+                        class="inline-block mt-1 px-3.5 py-1.5 bg-white text-rose-600 rounded-xl text-xs font-bold shadow-sm">
+                        Choose Plan →
+                    </a>
+                @else
+                    <a href="{{ route('team') }}"
+                        class="inline-flex items-center space-x-1.5 mt-1 px-3.5 py-1.5 bg-white text-rose-600 rounded-xl text-xs font-extrabold shadow-sm">
+                        <i class="fa-solid fa-users text-[11px]"></i>
+                        <span>Invite 1 Direct Member →</span>
+                    </a>
+                @endif
+            </div>
+        @else
+            <div
+                class="bg-indigo-50/90 border border-indigo-100 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2">
+                <div class="flex items-center space-x-2">
+                    <i class="fa-solid fa-unlock text-indigo-600 text-xs"></i>
+                    <span class="text-[11px] font-bold text-indigo-900">{{ $eligibility['reason'] }}</span>
+                </div>
+                <span class="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black whitespace-nowrap">
+                    {{ $eligibility['days_left'] }}d Left
+                </span>
             </div>
         @endif
 
@@ -103,7 +153,7 @@
                     $taskUrl = $t->url ?? ($t->link ?? ($t->ad_url ?? '#'));
                 @endphp
 
-                <div
+                <div id="task-card-{{ $t->id }}"
                     class="bg-white rounded-3xl p-3 flex items-center justify-between shadow-sm border border-slate-100 hover:shadow-md transition {{ $isDone ? 'opacity-50 bg-slate-50' : '' }}">
 
                     <!-- Left: 3D Illustration Mockup -->
@@ -112,59 +162,35 @@
                         {!! $svgIllustration !!}
                     </div>
 
-                    <!-- Center: Task Title & Status -->
+                    <!-- Center: Task Title & Clean Status -->
                     <div class="flex-1 px-3.5">
                         <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 leading-snug">{{ $displayTitle }}</h3>
                         <span id="task-status-{{ $t->id }}"
-                            class="text-[10px] text-slate-400 font-semibold block mt-0.5">
+                            class="text-[10px] {{ $isDone ? 'text-emerald-600' : 'text-slate-400' }} font-semibold block mt-0.5">
                             @if ($isDone)
-                                Completed • Rs {{ number_format($rewardPerTask, 0) }} Earned
-                            @elseif($canWatch)
-                                Click play & watch 15s • Rs {{ number_format($rewardPerTask, 0) }}
+                                Completed
                             @else
                                 Verified Partner Ad
                             @endif
                         </span>
                     </div>
 
-                    <!-- Right: Action Area (Play -> 15s Countdown -> Claim Button) -->
-                    <div class="flex items-center">
+                    <!-- Right: Auto-Complete Play Button -->
+                    <div class="flex items-center" id="task-action-{{ $t->id }}">
                         @if ($isDone)
                             <div class="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center text-sm shadow-inner"
                                 title="Completed">
                                 <i class="fa-solid fa-check text-emerald-500 text-base"></i>
                             </div>
                         @elseif($canWatch)
-                            <!-- 1. Initial Play Button (Opens link in new tab & starts 15s timer) -->
                             <a href="{{ $taskUrl }}" target="_blank" rel="noopener noreferrer"
                                 id="play-btn-{{ $t->id }}"
-                                onclick="startTaskTimer({{ $t->id }}, '{{ route('tasks.start', $t->id) }}', {{ $isFirstTaskBonus ?? false ? 55 : $rewardPerTask }})"
+                                onclick="completeTaskOnOpen({{ $t->id }}, '{{ route('tasks.start', $t->id) }}')"
                                 style="background: linear-gradient(135deg, #00c6ff 0%, #0072ff 50%, #7c3aed 100%);"
                                 class="w-12 h-12 rounded-full text-white flex items-center justify-center shadow-md hover:scale-105 active:scale-95 transition-transform"
-                                title="Open Task Link">
+                                title="Open Task">
                                 <i class="fa-solid fa-play text-sm ml-0.5"></i>
                             </a>
-
-                            <!-- 2. 15-Second Countdown Badge (Hidden initially) -->
-                            <button type="button" disabled id="timer-btn-{{ $t->id }}"
-                                class="hidden px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 font-black text-xs whitespace-nowrap cursor-wait">
-                                <i class="fa-solid fa-clock fa-spin mr-1"></i> <span
-                                    id="timer-sec-{{ $t->id }}">15</span>s
-                            </button>
-
-                            <!-- 3. Claim Reward Form (Revealed after 15s finishes) -->
-                            <form action="{{ route('tasks.complete', $t->id) }}" method="POST"
-                                id="claim-form-{{ $t->id }}" class="hidden">
-                                @csrf
-                                <button type="submit"
-                                    class="px-3.5 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-md active:scale-95 transition whitespace-nowrap">
-                                    @if ($isFirstTaskBonus ?? false)
-                                        Claim Rs 55 (Rs 5 + Rs 50 Bonus)
-                                    @else
-                                        Claim Rs {{ number_format($rewardPerTask, 0) }}
-                                    @endif
-                                </button>
-                            </form>
                         @else
                             <button disabled
                                 class="w-12 h-12 rounded-full bg-slate-100 text-slate-300 flex items-center justify-center text-sm cursor-not-allowed">
@@ -184,54 +210,73 @@
     </div>
 
     <script>
-        const activeTimers = {};
+        const inProgressTasks = {};
 
-        function startTaskTimer(taskId, startUrl, rewardAmount) {
-            // Prevent duplicate intervals if clicked twice
-            if (activeTimers[taskId]) return;
+        function showTaskAlert(message, type = 'success') {
+            const alertBox = document.getElementById('taskAlert');
+            if (!alertBox) return;
 
-            // 1. Notify backend so server records start timestamp in session
-            fetch(startUrl, {
-                method: 'POST',
-                headers: {
-                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/json'
-                }
-            }).catch(err => console.error('Timer start error:', err));
+            alertBox.textContent = message;
+            if (type === 'success') {
+                alertBox.className =
+                    'p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-xs font-semibold shadow-sm';
+            } else {
+                alertBox.className =
+                    'p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl text-xs font-semibold shadow-sm';
+            }
+        }
 
-            // 2. Switch Play button -> Countdown button
-            const playBtn = document.getElementById(`play-btn-${taskId}`);
-            const timerBtn = document.getElementById(`timer-btn-${taskId}`);
-            const timerSec = document.getElementById(`timer-sec-${taskId}`);
-            const claimForm = document.getElementById(`claim-form-${taskId}`);
+        function completeTaskOnOpen(taskId, startUrl) {
+            if (inProgressTasks[taskId]) return;
+            inProgressTasks[taskId] = true;
+
+            const card = document.getElementById(`task-card-${taskId}`);
+            const actionArea = document.getElementById(`task-action-${taskId}`);
             const statusText = document.getElementById(`task-status-${taskId}`);
 
-            if (playBtn) playBtn.classList.add('hidden');
-            if (timerBtn) timerBtn.classList.remove('hidden');
-            if (statusText) {
-                statusText.textContent = 'Watching task... Please wait 15 seconds';
-                statusText.classList.replace('text-slate-400', 'text-amber-600');
-            }
-
-            let secondsLeft = 15;
-            activeTimers[taskId] = setInterval(() => {
-                secondsLeft--;
-                if (timerSec) timerSec.textContent = secondsLeft;
-
-                if (secondsLeft <= 0) {
-                    clearInterval(activeTimers[taskId]);
-                    delete activeTimers[taskId];
-
-                    // 3. Switch Countdown -> Claim button
-                    if (timerBtn) timerBtn.classList.add('hidden');
-                    if (claimForm) claimForm.classList.remove('hidden');
-                    if (statusText) {
-                        statusText.textContent = `Ready! Claim Rs ${rewardAmount} to withdrawable balance`;
-                        statusText.classList.replace('text-amber-600', 'text-emerald-600');
+            // لنک نئے ٹیب میں فوراً کھلے گا، اور ساتھ ہی بیک اینڈ پر ارننگ ایڈ ہو جائے گی
+            fetch(startUrl, {
+                    method: 'POST',
+                    keepalive: true,
+                    headers: {
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/json'
                     }
-                }
-            }, 1000);
+                })
+                .then(async (res) => {
+                    const data = await res.json().catch(() => ({}));
+
+                    if (res.ok && data.status === 'completed') {
+                        if (card) {
+                            card.classList.add('opacity-50', 'bg-slate-50');
+                        }
+                        if (statusText) {
+                            statusText.textContent = 'Completed';
+                            statusText.classList.remove('text-slate-400');
+                            statusText.classList.add('text-emerald-600');
+                        }
+                        if (actionArea) {
+                            actionArea.innerHTML = `
+                            <div class="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center text-sm shadow-inner" title="Completed">
+                                <i class="fa-solid fa-check text-emerald-500 text-base"></i>
+                            </div>
+                        `;
+                        }
+                        showTaskAlert(data.message || 'Task completed! Earning added.', 'success');
+
+                        if (data.completed_today >= data.daily_limit) {
+                            setTimeout(() => window.location.reload(), 800);
+                        }
+                    } else {
+                        delete inProgressTasks[taskId];
+                        showTaskAlert(data.message || 'Could not complete task.', 'error');
+                    }
+                })
+                .catch(() => {
+                    delete inProgressTasks[taskId];
+                    showTaskAlert('Network error. Please try again.', 'error');
+                });
         }
     </script>
 @endsection
